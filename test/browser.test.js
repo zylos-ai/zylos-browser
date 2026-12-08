@@ -1,13 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { Browser } from '../browser.js';
+import { Browser } from '../src/lib/browser.js';
 import {
   BrowserError,
   TimeoutError,
   ElementNotFoundError,
   ConnectionError,
   DependencyError
-} from '../errors.js';
+} from '../src/lib/errors.js';
 
 describe('browser - Browser class construction', () => {
   it('creates instance with default config', () => {

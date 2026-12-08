@@ -13,8 +13,8 @@ import {
   recordTaskResult,
   getKnowledge,
   listDomains
-} from '../knowledge.js';
-import { KNOWLEDGE_DIR } from '../config.js';
+} from '../src/lib/knowledge.js';
+import { KNOWLEDGE_DIR } from '../src/lib/config.js';
 
 // Tests use the actual KNOWLEDGE_DIR from config.
 // Each test creates/cleans test-prefixed domain files.

@@ -4,7 +4,7 @@
   "description": "General-purpose browser automation capability for Zylos agents",
   "type": "module",
   "scripts": {
-    "test": "node --test src/lib/__tests__/*.test.js"
+    "test": "node --test test/*.test.js"
   },
   "bin": {
     "zylos-browser": "src/cli.js"
