@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from '../src/lib/config.js';
-import { startDisplay, stopDisplay } from '../src/lib/display.js';
+import { checkVncPasswordFile, setVncPassword, startDisplay, stopDisplay } from '../src/lib/display.js';
 
 function timestampSuffix() {
   return new Date().toISOString().replace(/[:.]/g, '-');
@@ -135,6 +135,20 @@ if (fs.existsSync(knowledgeBackup)) {
 console.log('\nRestarting display infrastructure...');
 // An older pre-upgrade hook can leave Xtigervnc running with the old flags.
 await stopDisplay();
+
+if (!fs.existsSync(path.join(DATA_DIR, '.vncpasswd'))) {
+  try {
+    setVncPassword();
+    console.log('VNC password generated. Use zylos-browser display set-password to change it.');
+  } catch (err) {
+    console.error(`[post-upgrade] Could not generate the VNC password: ${err.message}`);
+    console.error('Install tigervnc-tools (sudo apt-get install tigervnc-tools).');
+    console.error('Then run zylos-browser display set-password and zylos-browser display start.');
+    process.exit(1);
+  }
+}
+
+checkVncPasswordFile();
 await startDisplay();
 
 console.log('\n[post-upgrade] Complete!');

@@ -79,6 +79,36 @@ test('uninstall reports a failed delete and still attempts the remaining service
   assert.deepEqual(calls(), names.map(name => ['delete', name]));
 });
 
+test('upgrade generates a missing VNC password and restarts the display services', () => {
+  fs.writeFileSync(statePath, JSON.stringify(names.map(name => ({ name }))));
+  const result = runScript('../../../hooks/post-upgrade.js', [], { timeout: 15000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /VNC password generated.*zylos-browser display set-password/);
+  assert.equal(fs.statSync(passwordFile).mode & 0o777, 0o600);
+
+  const commands = calls();
+  assert.deepEqual(commands.slice(0, 3), names.map(name => ['delete', name]));
+  assert.deepEqual(commands.slice(3).map(args => [args[0], args[args.indexOf('--name') + 1]]), [
+    ['start', 'zylos-xvfb'],
+    ['start', 'zylos-chrome'],
+    ['start', 'zylos-vnc'],
+  ]);
+});
+
+test('upgrade keeps the display stopped and prints recovery steps if password generation fails', () => {
+  fs.writeFileSync(statePath, JSON.stringify(names.map(name => ({ name }))));
+  const result = runScript('../../../hooks/post-upgrade.js', [], {
+    env: { ...env, FAIL_VNCPASSWD: '1' },
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Could not generate the VNC password/);
+  assert.match(result.stderr, /install tigervnc-tools[\s\S]*zylos-browser display set-password[\s\S]*zylos-browser display start/);
+  assert.equal(fs.existsSync(passwordFile), false);
+  assert.deepEqual(calls(), names.map(name => ['delete', name]));
+});
+
 test('display refuses startup without a usable password file', async () => {
   for (const empty of [false, true]) {
     if (empty) fs.writeFileSync(passwordFile, '');
