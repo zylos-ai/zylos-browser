@@ -30,8 +30,8 @@ for (const command of ['pm2', 'vncpasswd', 'Xtigervnc', 'google-chrome-stable'])
   fs.writeFileSync(path.join(bin, command), commandSource, { mode: 0o700 });
 }
 
-const { DATA_DIR, CONFIG_PATH, loadConfig } = await import('../config.js');
-const { ensureDisplay, ensureChrome, startVNC, startDisplay } = await import('../display.js');
+const { DATA_DIR, CONFIG_PATH, loadConfig } = await import('../src/lib/config.js');
+const { ensureDisplay, ensureChrome, startVNC, startDisplay } = await import('../src/lib/display.js');
 const passwordFile = path.join(DATA_DIR, '.vncpasswd');
 const statePath = path.join(env.PM2_HOME, 'processes.json');
 const callsPath = path.join(env.PM2_HOME, 'calls.jsonl');
@@ -63,7 +63,7 @@ function writePasswordFile() {
 
 test('uninstall finds its code without the browser bin directory and deletes all display entries', () => {
   fs.writeFileSync(statePath, JSON.stringify(names.map(name => ({ name }))));
-  const result = runScript('../../../hooks/pre-uninstall.js');
+  const result = runScript('../hooks/pre-uninstall.js');
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(calls(), names.map(name => ['delete', name]));
   assert.equal(fs.readFileSync(statePath, 'utf8'), '[]');
@@ -71,7 +71,7 @@ test('uninstall finds its code without the browser bin directory and deletes all
 
 test('uninstall reports a failed delete and still attempts the remaining services', () => {
   fs.writeFileSync(statePath, JSON.stringify(names.map(name => ({ name }))));
-  const result = runScript('../../../hooks/pre-uninstall.js', [], {
+  const result = runScript('../hooks/pre-uninstall.js', [], {
     env: { ...env, FAIL_PM2_DELETE: 'zylos-vnc' },
   });
   assert.equal(result.status, 1);
@@ -81,7 +81,7 @@ test('uninstall reports a failed delete and still attempts the remaining service
 
 test('upgrade generates a missing VNC password and restarts the display services', () => {
   fs.writeFileSync(statePath, JSON.stringify(names.map(name => ({ name }))));
-  const result = runScript('../../../hooks/post-upgrade.js', [], { timeout: 15000 });
+  const result = runScript('../hooks/post-upgrade.js', [], { timeout: 15000 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /VNC password generated.*zylos-browser display set-password/);
@@ -98,7 +98,7 @@ test('upgrade generates a missing VNC password and restarts the display services
 
 test('upgrade keeps the display stopped and prints recovery steps if password generation fails', () => {
   fs.writeFileSync(statePath, JSON.stringify(names.map(name => ({ name }))));
-  const result = runScript('../../../hooks/post-upgrade.js', [], {
+  const result = runScript('../hooks/post-upgrade.js', [], {
     env: { ...env, FAIL_VNCPASSWD: '1' },
   });
   assert.ifError(result.error);
@@ -160,12 +160,12 @@ test('display startup leaves noVNC disabled and protects the existing Chrome pro
 
 test('password CLI generates or reads credentials and stores the file privately', () => {
   const args = ['display', 'set-password'];
-  const generated = runScript('../../cli.js', args);
+  const generated = runScript('../src/cli.js', args);
   assert.equal(generated.status, 0, generated.stderr);
   assert.match(generated.stdout, /^[!-~]{8}\n$/);
   assert.equal(fs.statSync(passwordFile).mode & 0o777, 0o600);
 
-  const supplied = runScript('../../cli.js', [...args, '--stdin'], { input: 'testonly\n' });
+  const supplied = runScript('../src/cli.js', [...args, '--stdin'], { input: 'testonly\n' });
   assert.equal(supplied.status, 0, supplied.stderr);
   assert.equal(supplied.stdout, '');
   assert.equal(fs.statSync(passwordFile).mode & 0o777, 0o600);
@@ -174,7 +174,7 @@ test('password CLI generates or reads credentials and stores the file privately'
 test('a failed password generator leaves the existing file in place', () => {
   writePasswordFile();
   const original = fs.readFileSync(passwordFile);
-  const result = runScript('../../cli.js', ['display', 'set-password'], {
+  const result = runScript('../src/cli.js', ['display', 'set-password'], {
     env: { ...env, FAIL_VNCPASSWD: '1' },
   });
   assert.equal(result.status, 1);

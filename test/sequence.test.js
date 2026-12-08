@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateSequence } from '../sequence.js';
+import { validateSequence } from '../src/lib/sequence.js';
 
 describe('sequence - validateSequence', () => {
   it('validates a correct sequence', () => {
