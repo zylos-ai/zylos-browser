@@ -1,6 +1,6 @@
 ---
 name: browser
-version: 0.1.3
+version: 0.1.4
 description: General-purpose browser automation capability
 type: capability
 

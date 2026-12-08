@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-08
+
+### Security
+- Require a valid VNC password file to start the display. Generate a password
+  on new installs and rotate it with `display set-password`.
+- Bind TigerVNC and websockify to loopback. Public noVNC access now requires
+  manual Caddy configuration with Basic Auth, documented in `SKILL.md`.
+- Validate display and port settings, preserve process argument boundaries,
+  restrict the Chrome profile to mode `0700`, and reject unsafe knowledge paths.
+- Download the x64 Chrome package into a private temporary directory and clean
+  it up after the install attempt.
+
+### Fixed
+- Resolve lifecycle hooks through relative imports. Display stop and uninstall
+  remove all three display processes from PM2 and report failures.
+- When upgrading an installation with no VNC password file, stop the old
+  processes, generate a password, and restart. If generation fails, report
+  how to install the password utility and recover display access.
+
+### Changed
+- Align with the component template. Exclude tests and fixtures from Git
+  archives, move tests to the root `test/` directory, and check release version
+  consistency. Document repository conventions in `AGENTS.md` and link to
+  them from `CLAUDE.md`.
+
 ## [0.1.3] - 2026-05-18
 
 ### Fixed
