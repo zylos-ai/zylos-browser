@@ -36,7 +36,7 @@ version check.
 ## Architecture
 
 - `src/cli.js` provides the `zylos-browser` command.
-- `src/lib/analyzer.js` identifies page components and interaction patterns.
+- `src/lib/analyzer.js` analyzes browser task results and extracts site learnings.
 - `src/lib/browser.js` handles browser automation and CDP connections.
 - `src/lib/config.js` loads and saves component configuration.
 - `src/lib/display.js` manages the virtual display, Chrome, and noVNC.
