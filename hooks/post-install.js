@@ -15,11 +15,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
-import { execSync } from 'node:child_process';
+import os from 'node:os';
+import { execFileSync, execSync } from 'node:child_process';
+import { DATA_DIR } from '../src/lib/config.js';
+import { checkVncPasswordFile, setVncPassword, startDisplay } from '../src/lib/display.js';
 
-const HOME = process.env.HOME;
-const DATA_DIR = path.join(HOME, 'zylos/components/browser');
 
 const INITIAL_CONFIG = {
   enabled: true,
@@ -36,7 +36,7 @@ console.log('[post-install] Running browser-specific setup...\n');
 
 // 1. Create data subdirectories
 console.log('Creating data directories...');
-const subdirs = ['knowledge', 'sequences', 'screenshots', 'logs', 'chrome-profile'];
+const subdirs = ['knowledge', 'sequences', 'screenshots', 'logs'];
 for (const dir of subdirs) {
   fs.mkdirSync(path.join(DATA_DIR, dir), { recursive: true });
   console.log(`  - ${dir}/`);
@@ -60,16 +60,19 @@ if (!fs.existsSync(configPath)) {
  * 2. apt-get install chromium-browser (fallback — may be Snap on Ubuntu 22.04+)
  */
 function installChrome() {
-  // Try Google Chrome stable first (non-Snap, avoids confinement issues)
-  try {
-    const debUrl = 'https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb';
-    const debPath = '/tmp/google-chrome-stable.deb';
-    execSync(`wget -q -O ${debPath} ${debUrl}`, { stdio: 'pipe', timeout: 120000 });
-    execSync(`sudo apt-get install -y ${debPath}`, { stdio: 'pipe', timeout: 120000 });
-    execSync(`rm -f ${debPath}`, { stdio: 'ignore' });
-    return;
-  } catch {
-    console.log('    Google Chrome install failed, trying chromium-browser...');
+  if (process.arch === 'x64') {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zylos-chrome-'));
+    try {
+      const debUrl = 'https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb';
+      const debPath = path.join(tempDir, 'google-chrome-stable.deb');
+      execFileSync('wget', ['-q', '-O', debPath, debUrl], { stdio: 'pipe', timeout: 120000 });
+      execFileSync('sudo', ['apt-get', 'install', '-y', debPath], { stdio: 'pipe', timeout: 120000 });
+      return;
+    } catch {
+      console.log('    Google Chrome install failed, trying chromium-browser...');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   }
 
   // Fallback: chromium-browser via apt (may be Snap on newer Ubuntu)
@@ -91,6 +94,7 @@ const deps = [
     required: true,
   },
   { name: 'Xtigervnc', check: 'which Xtigervnc', install: 'sudo apt-get install -y tigervnc-standalone-server', required: true },
+  { name: 'vncpasswd', check: 'which vncpasswd', install: 'sudo apt-get install -y tigervnc-tools', required: true },
   { name: 'websockify (noVNC)', check: 'which websockify', install: 'sudo apt-get install -y websockify', required: true },
   { name: 'noVNC web client', check: 'test -d /usr/share/novnc', install: 'sudo apt-get install -y novnc', required: true },
   { name: 'xclip', check: 'which xclip', install: 'sudo apt-get install -y xclip', required: false },
@@ -173,30 +177,16 @@ try {
   console.log('  [WARN] fontconfig CJK setup failed — non-critical, continuing.');
 }
 
-// 5. Generate VNC password if not exists
-const vncPasswdFile = path.join(DATA_DIR, '.vncpasswd');
-if (!fs.existsSync(vncPasswdFile)) {
-  console.log('\nGenerating VNC password...');
-  try {
-    const password = crypto.randomBytes(6).toString('base64').slice(0, 8);
-    const obfuscated = execSync('vncpasswd -f', { input: password + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
-    fs.writeFileSync(vncPasswdFile, obfuscated, { mode: 0o600 });
-    console.log(`  VNC password stored at ${vncPasswdFile}`);
-  } catch (err) {
-    console.log(`  Could not generate VNC password: ${err.message}`);
-    console.log('  VNC will fall back to no-password mode.');
-  }
-} else {
-  console.log('\nVNC password already exists, skipping.');
+// 5. Generate a VNC password on first install.
+if (!fs.existsSync(path.join(DATA_DIR, '.vncpasswd'))) {
+  setVncPassword();
+  console.log('VNC password generated. Use zylos-browser display set-password to set a password you can use.');
 }
+checkVncPasswordFile();
 
-// 6. Auto-start display infrastructure (Xvfb + Chrome + VNC)
+// 6. Start the configured display services.
 console.log('\nStarting display infrastructure...');
-try {
-  execSync('zylos-browser display start', { stdio: 'inherit', timeout: 60000 });
-} catch {
-  console.log('  Auto-start failed. Start manually: zylos-browser display start');
-}
+await startDisplay();
 
 console.log('\n[post-install] Complete!');
 

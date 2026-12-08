@@ -8,7 +8,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { DATA_DIR } from '../src/lib/config.js';
+import { startDisplay, stopDisplay } from '../src/lib/display.js';
 
 function timestampSuffix() {
   return new Date().toISOString().replace(/[:.]/g, '-');
@@ -32,8 +33,6 @@ function atomicWriteJSON(filePath, obj) {
   }
 }
 
-const HOME = process.env.HOME;
-const DATA_DIR = path.join(HOME, 'zylos/components/browser');
 const configPath = path.join(DATA_DIR, 'config.json');
 
 console.log('[post-upgrade] Running browser-specific migrations...\n');
@@ -134,10 +133,8 @@ if (fs.existsSync(knowledgeBackup)) {
 
 // Restart display infrastructure
 console.log('\nRestarting display infrastructure...');
-try {
-  execSync('zylos-browser display start', { stdio: 'inherit', timeout: 60000 });
-} catch {
-  console.log('  Auto-start failed. Start manually: zylos-browser display start');
-}
+// An older pre-upgrade hook can leave Xtigervnc running with the old flags.
+await stopDisplay();
+await startDisplay();
 
 console.log('\n[post-upgrade] Complete!');

@@ -12,10 +12,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { DATA_DIR } from '../src/lib/config.js';
+import { stopDisplay } from '../src/lib/display.js';
 
-const HOME = process.env.HOME;
-const DATA_DIR = path.join(HOME, 'zylos/components/browser');
 const configPath = path.join(DATA_DIR, 'config.json');
 
 console.log('[pre-upgrade] Running browser pre-upgrade checks...\n');
@@ -60,17 +59,7 @@ if (fs.existsSync(sequencesDir)) {
 
 // 4. Stop display services before code replacement
 console.log('\nStopping display services...');
-try {
-  execSync('zylos-browser display stop 2>/dev/null', { stdio: 'pipe', timeout: 30000 });
-  console.log('  Display services stopped.');
-} catch {
-  console.log('  Display services not running or already stopped.');
-}
-// Clean stale VNC PID files
-try {
-  execSync('rm -f ~/.vnc/*.pid 2>/dev/null', { stdio: 'pipe' });
-} catch {
-  // No PID files to clean
-}
+await stopDisplay();
+console.log('  Display services stopped.');
 
 console.log('\n[pre-upgrade] Checks passed, proceeding with upgrade.');

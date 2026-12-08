@@ -192,3 +192,9 @@ describe('knowledge - file operations', () => {
     assert.equal(data._base.tasks.login.success_count, 2);
   });
 });
+
+it('rejects knowledge domains that contain path traversal or separators', () => {
+  for (const domain of ['../config', 'a/b', 'a\\b', 'a..b']) {
+    assert.throws(() => getKnowledge(domain), /Invalid knowledge domain/);
+  }
+});

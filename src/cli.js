@@ -6,6 +6,7 @@
  * Installed as ~/zylos/bin/zylos-browser via SKILL.md bin field.
  */
 
+import fs from 'node:fs';
 import { Browser } from './lib/browser.js';
 import { getConfig } from './lib/config.js';
 
@@ -280,7 +281,7 @@ async function knowledgeCmd(cmdArgs) {
 async function displayCmd(cmdArgs) {
   const sub = cmdArgs[0];
   if (!sub) {
-    console.error('Usage: zylos-browser display <status|start|stop|vnc-url>');
+    console.error('Usage: zylos-browser display <status|start|stop|set-password|vnc-url>');
     process.exit(1);
   }
 
@@ -298,22 +299,28 @@ async function displayCmd(cmdArgs) {
       break;
     }
     case 'start': {
-      const xvfb = await display.ensureDisplay();
+      const { xvfb, chrome, vnc } = await display.startDisplay();
       console.log(`Display ready (DISPLAY=${xvfb.display})`);
       if (xvfb.started) console.log('  Xvfb was started.');
-      const chrome = await display.ensureChrome();
       console.log(`Chrome ready (CDP port ${chrome.cdpPort})`);
       if (chrome.started) console.log('  Chrome was started.');
-      const vnc = await display.startVNC();
-      console.log(`VNC started on port ${vnc.vncPort}`);
-      if (vnc.url) console.log(`noVNC: ${vnc.url}`);
+      if (vnc) console.log(`noVNC listening on 127.0.0.1:${vnc.novncPort}`);
       break;
     }
     case 'stop': {
-      await display.stopChrome();
-      console.log('Chrome stopped.');
-      await display.stopVNC();
-      console.log('VNC stopped.');
+      await display.stopDisplay();
+      console.log('Display services stopped.');
+      break;
+    }
+    case 'set-password': {
+      if (cmdArgs.length > 2 || (cmdArgs.length === 2 && cmdArgs[1] !== '--stdin')) {
+        throw new Error('Usage: zylos-browser display set-password [--stdin]');
+      }
+      if (cmdArgs[1] === '--stdin') {
+        display.setVncPassword(fs.readFileSync(0, 'utf8').replace(/\r?\n$/, ''));
+      } else {
+        console.log(display.setVncPassword());
+      }
       break;
     }
     case 'vnc-url': {
@@ -367,9 +374,10 @@ Knowledge:
 
 Display:
   display status               Show Xvfb/VNC status
-  display start                Start display + VNC
-  display stop                 Stop VNC
-  display vnc-url              Show noVNC URL
+  display start                Start display, Chrome, and configured noVNC
+  display stop                 Stop all display services
+  display set-password        Generate a VNC password or read one with --stdin
+  display vnc-url              Show optional public noVNC URL
 
 Global Options:
   --cdp <port>                 CDP port (default: 9222)

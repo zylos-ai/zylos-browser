@@ -55,7 +55,18 @@ export function pathMatches(urlPath, pattern) {
  * Get the knowledge file path for a domain
  */
 function knowledgeFilePath(domain) {
-  return path.join(KNOWLEDGE_DIR, `${domain}.json`);
+  if (typeof domain !== 'string' || !domain || domain.includes('..')
+      || domain.includes('/') || domain.includes('\\') || domain.includes('\0')) {
+    throw new Error('Invalid knowledge domain');
+  }
+  const filePath = path.resolve(KNOWLEDGE_DIR, `${domain}.json`);
+  if (path.dirname(filePath) !== path.resolve(KNOWLEDGE_DIR)) {
+    throw new Error('Invalid knowledge domain');
+  }
+  if (fs.lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error('Knowledge files cannot be symbolic links');
+  }
+  return filePath;
 }
 
 /**

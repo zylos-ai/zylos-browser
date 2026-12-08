@@ -7,7 +7,7 @@
  * PM2 names: zylos-xvfb (display+VNC), zylos-vnc (websockify+vncconfig), zylos-chrome.
  */
 
-import { execFile as execFileCb, execSync } from 'node:child_process';
+import { execFile as execFileCb, execFileSync, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
@@ -24,17 +24,83 @@ const CHROME_CANDIDATES = [
   'chromium',
 ];
 
-/**
- * Check if a PM2 process is running by name
- */
+const vncPasswordFile = path.join(DATA_DIR, '.vncpasswd');
+
+function integerInRange(value, name, min, max) {
+  const number = typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : value;
+  if (!Number.isInteger(number) || number < min || number > max) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}`);
+  }
+  return number;
+}
+
+function getDisplayNumber(config, options) {
+  return integerInRange(options.displayNumber ?? config.display?.number ?? 99, 'displayNumber', 0, 65535);
+}
+
+function getVncPort(config, options) {
+  return integerInRange(options.vncPort ?? config.vnc?.port ?? 5900, 'vncPort', 1, 65535);
+}
+
+function getNoVncPort(config, options) {
+  return integerInRange(options.novncPort ?? config.vnc?.novnc_port ?? 6080, 'novncPort', 1, 65535);
+}
+
+async function listPM2Processes() {
+  const { stdout } = await execFile('pm2', ['jlist'], { timeout: 10000 });
+  return JSON.parse(stdout);
+}
+
 async function isPM2Running(name) {
   try {
-    const { stdout } = await execFile('pm2', ['jlist'], { timeout: 10000 });
-    const list = JSON.parse(stdout);
+    const list = await listPM2Processes();
     return list.some(p => p.name === name && p.pm2_env?.status === 'online');
   } catch {
     return false;
   }
+}
+
+export function checkVncPasswordFile() {
+  try {
+    const fd = fs.openSync(vncPasswordFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || ![8, 16].includes(stat.size)) {
+        throw new Error('Invalid TigerVNC password file');
+      }
+      fs.fchmodSync(fd, 0o600);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (err) {
+    throw new Error('VNC requires a readable .vncpasswd. Run zylos-browser display set-password.', { cause: err });
+  }
+}
+
+export function setVncPassword(password = crypto.randomBytes(6).toString('base64')) {
+  if (!/^[!-~]{6,8}$/.test(password)) {
+    throw new Error('The VNC password must be 6 to 8 printable ASCII characters without spaces.');
+  }
+
+  const result = spawnSync('vncpasswd', ['-f'], {
+    input: password + '\n',
+    timeout: 10000,
+  });
+  if (result.status !== 0 || ![8, 16].includes(result.stdout?.length)) {
+    throw new Error('vncpasswd failed to generate a TigerVNC password file.');
+  }
+
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tempDir = fs.mkdtempSync(path.join(DATA_DIR, '.vncpasswd-'));
+  try {
+    const tempFile = path.join(tempDir, '.vncpasswd');
+    fs.writeFileSync(tempFile, result.stdout, { mode: 0o600 });
+    fs.chmodSync(tempFile, 0o600);
+    fs.renameSync(tempFile, vncPasswordFile);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+  return password;
 }
 
 /**
@@ -64,31 +130,16 @@ function findNoVNCPath() {
  */
 export async function ensureDisplay(options = {}) {
   const config = getConfig();
-  const displayNum = options.displayNumber ?? config.display?.number ?? 99;
+  const displayNum = getDisplayNumber(config, options);
   const resolution = options.resolution || config.display?.resolution || '1280x1024x24';
-  const vncPort = Number(options.vncPort ?? config.vnc?.port ?? 5900);
+  const vncPort = getVncPort(config, options);
   const display = `:${displayNum}`;
+
+  checkVncPasswordFile();
 
   const isRunning = await isPM2Running('zylos-xvfb');
   if (isRunning) {
     return { display, started: false };
-  }
-
-  // Ensure VNC password file exists (TigerVNC format via vncpasswd)
-  const vncPasswdFile = path.join(DATA_DIR, '.vncpasswd');
-  let authFlags = '-SecurityTypes None';
-  try {
-    if (!fs.existsSync(vncPasswdFile)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      const password = crypto.randomBytes(6).toString('base64').slice(0, 8);
-      const obfuscated = execSync('vncpasswd -f', { input: password + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
-      fs.writeFileSync(vncPasswdFile, obfuscated, { mode: 0o600 });
-    }
-    if (fs.existsSync(vncPasswdFile)) {
-      authFlags = `-SecurityTypes VncAuth -PasswordFile ${vncPasswdFile}`;
-    }
-  } catch {
-    // Fall back to no-auth if password setup fails
   }
 
   // Parse resolution (e.g., "1280x1024x24" → geometry "1280x1024" + depth 24)
@@ -98,14 +149,14 @@ export async function ensureDisplay(options = {}) {
 
   // Start Xtigervnc via PM2
   try {
-    const xtigervncPath = execSync('which Xtigervnc', { encoding: 'utf-8', stdio: 'pipe' }).trim();
+    const xtigervncPath = execFileSync('which', ['Xtigervnc'], { encoding: 'utf-8', stdio: 'pipe' }).trim();
     await execFile('pm2', [
       'start', xtigervncPath,
       '--name', 'zylos-xvfb',
       '--interpreter', 'none',
       '--', display, '-geometry', geometry, '-depth', depth,
       '-rfbport', String(vncPort), '-AlwaysShared',
-      ...authFlags.split(' ')
+      '-localhost', 'yes', '-SecurityTypes', 'VncAuth', '-PasswordFile', vncPasswordFile,
     ], { timeout: 15000 });
     // Wait for Xtigervnc to be ready
     await new Promise(resolve => setTimeout(resolve, 1000));
@@ -122,7 +173,7 @@ export async function ensureDisplay(options = {}) {
 export function findChromeBinary() {
   for (const bin of CHROME_CANDIDATES) {
     try {
-      const result = execSync(`which ${bin}`, { encoding: 'utf-8', stdio: 'pipe' }).trim();
+      const result = execFileSync('which', [bin], { encoding: 'utf-8', stdio: 'pipe' }).trim();
       if (result) return result;
     } catch {
       // not found, try next
@@ -139,8 +190,12 @@ export function findChromeBinary() {
  */
 export async function ensureChrome(options = {}) {
   const config = getConfig();
-  const cdpPort = options.cdpPort ?? config.cdp_port ?? 9222;
-  const displayNum = options.displayNumber ?? config.display?.number ?? 99;
+  const cdpPort = integerInRange(options.cdpPort ?? config.cdp_port ?? 9222, 'cdpPort', 1, 65535);
+  const displayNum = getDisplayNumber(config, options);
+
+  const profileDir = path.join(DATA_DIR, 'chrome-profile');
+  fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(profileDir, 0o700);
 
   const isRunning = await isPM2Running('zylos-chrome');
   if (isRunning) {
@@ -154,7 +209,7 @@ export async function ensureChrome(options = {}) {
 
   const chromeArgs = [
     `--remote-debugging-port=${cdpPort}`,
-    `--user-data-dir=${path.join(DATA_DIR, 'chrome-profile')}`,
+    `--user-data-dir=${profileDir}`,
     '--no-first-run',
     '--test-type',
     '--no-default-browser-check',
@@ -168,17 +223,15 @@ export async function ensureChrome(options = {}) {
     '--window-size=1280,1024',
     '--window-position=0,0',
     'about:blank',
-  ].join(' ');
-
-  // Use bash -c to launch Chrome so PM2 doesn't try to interpret it as Node.js
-  const script = `DISPLAY=:${displayNum} ${chromeBin} ${chromeArgs}`;
+  ];
 
   try {
     await execFile('pm2', [
-      'start', 'bash',
+      'start', chromeBin,
       '--name', 'zylos-chrome',
-      '--', '-c', script
-    ], { timeout: 15000 });
+      '--interpreter', 'none',
+      '--', ...chromeArgs,
+    ], { env: { ...process.env, DISPLAY: `:${displayNum}` }, timeout: 15000 });
 
     // Wait for Chrome to be ready
     await new Promise(resolve => setTimeout(resolve, 3000));
@@ -188,14 +241,33 @@ export async function ensureChrome(options = {}) {
   }
 }
 
-/**
- * Stop Chrome PM2 process
- */
-export async function stopChrome() {
-  try {
-    await execFile('pm2', ['delete', 'zylos-chrome'], { timeout: 10000 });
-  } catch {
-    // Already stopped or doesn't exist
+/** Start the display stack using the configured noVNC setting. */
+export async function startDisplay() {
+  const config = getConfig();
+  const vncEnabled = config.vnc?.enabled !== false;
+  if (vncEnabled) getNoVncPort(config, {});
+  integerInRange(config.cdp_port ?? 9222, 'cdpPort', 1, 65535);
+
+  const xvfb = await ensureDisplay();
+  const chrome = await ensureChrome();
+  const vnc = vncEnabled ? await startVNC() : null;
+  return { xvfb, chrome, vnc };
+}
+
+/** Delete every display process, including stopped PM2 entries. */
+export async function stopDisplay() {
+  const processes = await listPM2Processes();
+  const errors = [];
+  for (const name of ['zylos-vnc', 'zylos-chrome', 'zylos-xvfb']) {
+    if (!processes.some(process => process.name === name)) continue;
+    try {
+      await execFile('pm2', ['delete', name], { timeout: 10000 });
+    } catch (err) {
+      errors.push(`${name}: ${err.message}`);
+    }
+  }
+  if (errors.length) {
+    throw new Error(`Failed to stop display services: ${errors.join('; ')}`);
   }
 }
 
@@ -261,13 +333,10 @@ export function getVNCUrl(config) {
  */
 export async function startVNC(options = {}) {
   const config = getConfig();
-  const displayNum = Number(options.displayNumber ?? config.display?.number ?? 99);
-  const vncPort = Number(options.vncPort ?? config.vnc?.port ?? 5900);
-  const novncPort = Number(options.novncPort ?? config.vnc?.novnc_port ?? 6080);
-
-  if (!Number.isInteger(displayNum) || !Number.isInteger(vncPort) || !Number.isInteger(novncPort)) {
-    throw new Error('Invalid display/VNC port configuration — must be integers');
-  }
+  const displayNum = getDisplayNumber(config, options);
+  const vncPort = getVncPort(config, options);
+  const novncPort = getNoVncPort(config, options);
+  checkVncPasswordFile();
 
   const isRunning = await isPM2Running('zylos-vnc');
   if (isRunning) {
@@ -279,41 +348,24 @@ export async function startVNC(options = {}) {
 
   // Detect noVNC web directory for websockify --web flag
   const novncPath = findNoVNCPath();
-  const webFlag = novncPath ? `--web ${novncPath} ` : '';
+  const webArgs = novncPath ? ['--web', novncPath] : [];
 
-  // Start vncconfig (clipboard) + websockify (noVNC web proxy)
-  // vncconfig -nowin enables clipboard exchange between VNC clients and X apps (required for UTF-8)
-  const vncScript = `pkill -x vncconfig 2>/dev/null; ` +
-    `DISPLAY=:${displayNum} vncconfig -nowin & ` +
-    `websockify ${webFlag}${novncPort} localhost:${vncPort}`;
+  // Keep clipboard and proxy processes together under the PM2 entry.
+  const vncScript = `vncconfig -nowin & clipboard=$!; trap 'kill "$clipboard" 2>/dev/null || true' EXIT; websockify "$@"`;
 
   try {
     await execFile('pm2', [
       'start', 'bash',
       '--name', 'zylos-vnc',
-      '--', '-c', vncScript
-    ], { timeout: 15000 });
+      '--interpreter', 'none',
+      '--', '-c', vncScript, 'websockify',
+      ...webArgs, `127.0.0.1:${novncPort}`, `127.0.0.1:${vncPort}`,
+    ], { env: { ...process.env, DISPLAY: `:${displayNum}` }, timeout: 15000 });
 
     await new Promise(resolve => setTimeout(resolve, 2000));
     return { vncPort, novncPort, url: getVNCUrl(config) };
   } catch (err) {
     throw new Error(`Failed to start VNC: ${err.message}`);
-  }
-}
-
-/**
- * Stop VNC services (does NOT stop Xtigervnc display — it's shared)
- */
-export async function stopVNC() {
-  try {
-    await execFile('pm2', ['delete', 'zylos-vnc'], { timeout: 10000 });
-  } catch {
-    // Already stopped or doesn't exist
-  }
-  try {
-    execSync('pkill -x vncconfig 2>/dev/null', { stdio: 'pipe' });
-  } catch {
-    // No vncconfig process running
   }
 }
 
