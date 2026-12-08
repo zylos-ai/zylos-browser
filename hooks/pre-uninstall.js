@@ -1,37 +1,13 @@
 #!/usr/bin/env node
-/**
- * Pre-uninstall hook for zylos-browser
- *
- * Called by Claude BEFORE CLI uninstall.
- * Stops all display services and cleans up runtime artifacts.
- */
+/** Stop the browser's display services before the component is removed. */
 
-import { execSync } from 'node:child_process';
+import { stopDisplay } from '../src/lib/display.js';
 
-console.log('[pre-uninstall] Stopping display services...\n');
-
-// Stop display infrastructure (VNC + Chrome + Xvfb)
+console.log('[pre-uninstall] Stopping display services...');
 try {
-  execSync('zylos-browser display stop 2>/dev/null', { stdio: 'pipe', timeout: 30000 });
-  console.log('  Display services stopped.');
-} catch {
-  console.log('  Display services not running or already stopped.');
+  await stopDisplay();
+  console.log('[pre-uninstall] Display services stopped.');
+} catch (err) {
+  console.error(`[pre-uninstall] ${err.message}`);
+  process.exitCode = 1;
 }
-
-// Kill any orphaned vncconfig processes
-try {
-  execSync('pkill -x vncconfig 2>/dev/null', { stdio: 'pipe' });
-  console.log('  Killed orphaned vncconfig.');
-} catch {
-  // No orphaned processes
-}
-
-// Clean stale VNC PID files
-try {
-  execSync('rm -f ~/.vnc/*.pid 2>/dev/null', { stdio: 'pipe' });
-  console.log('  Cleaned VNC PID files.');
-} catch {
-  // No PID files
-}
-
-console.log('\n[pre-uninstall] Cleanup complete.');
